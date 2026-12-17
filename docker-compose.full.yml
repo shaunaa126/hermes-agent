@@ -1,0 +1,109 @@
+#
+# docker-compose.yml for Hermes Agent — everything in containers
+#
+# One service runs Hermes (gateway + Webapp). The agent's terminal, file and
+# code-execution tools run in a second, sandbox container that Hermes creates
+# on demand through the container engine's socket (terminal.backend: docker).
+#
+# The active values are for Windows with Docker Desktop (they also work on
+# macOS Docker Desktop and rootful Docker Engine on Linux). Lines tagged
+# "PODMAN:" are the Linux + Podman Compose alternatives: comment the active
+# line above each one and uncomment it. There are three such places.
+#
+# Usage:
+#   1. Fill in .env (model provider key, Webapp sign-in password).
+#   2. docker compose up -d            (Podman: podman compose up -d)
+#   3. Open http://localhost:9120 and sign in.
+#
+# Full guide: apps/docs/content/en/user-guide/docker-compose.md
+#
+# Security notes:
+#   - The engine socket lets the agent start, stop and remove ANY container on
+#     this engine, which is root-equivalent on the engine's host (the Docker
+#     Desktop VM on Windows). Remove the socket mount and set
+#     terminal.backend to local if you do not want that; commands then run
+#     inside the Hermes container itself.
+#   - Ports are published on 127.0.0.1 only. The Webapp holds API keys and
+#     drives the agent; do not publish it on 0.0.0.0 or forward it to the
+#     internet without a TLS reverse proxy or tunnel in front of it.
+#   - If you override entrypoint, keep the image's default
+#     (`/opt/hermes/docker/entrypoint-dispatch.sh`, which runs s6-overlay's
+#     `/init` as PID 1). Bypassing it skips the volume setup, the socket
+#     group setup and the gateway supervision.
+#   - The gateway's OpenAI-compatible API server is off unless you set
+#     API_SERVER_ENABLED / API_SERVER_HOST / API_SERVER_KEY in .env and
+#     uncomment the 8642 port below. See
+#     apps/docs/content/en/user-guide/features/api-server.md first.
+#
+# Where the engine keeps the hermes-data volume on ITS host (for Docker Desktop
+# that is the Linux VM, not Windows: keep the path as written, never C:\...).
+# Hermes uses this path as its home so that every directory it hands to the
+# engine as a bind mount for the sandbox (workspace, skills, attachments) is a
+# path the engine can resolve. See "How the terminal backend works" in the guide.
+x-hermes-home: &hermes-home /var/lib/docker/volumes/hermes-data/_data
+# PODMAN: rootful Podman keeps volumes here instead
+# x-hermes-home: &hermes-home /var/lib/containers/storage/volumes/hermes-data/_data
+
+services:
+  gateway:
+    image: nousresearch/hermes-agent:latest
+    # Build from this checkout instead of pulling (slow: 15-45 min):
+    # build: .
+    container_name: hermes
+    restart: unless-stopped
+    # Chromium (browser tools) needs more shared memory than the 64 MB default.
+    shm_size: 1g
+    ports:
+      - "127.0.0.1:9120:9120"     # Webapp
+      # - "127.0.0.1:8642:8642"   # OpenAI-compatible API server (see notes above)
+    volumes:
+      # All Hermes state (config.yaml, .env, sessions, skills, memories). A
+      # named volume lives on the engine's own Linux filesystem; a bind mount
+      # of a Windows folder (C:\...) is not safe for the SQLite session store.
+      # It is mounted twice: at its engine-side path (Hermes's home, see
+      # x-hermes-home above) and at /opt/data, the image's default, so the
+      # paths the Hermes docs use (/opt/data/config.yaml, ...) still work.
+      - type: volume
+        source: hermes-data
+        target: *hermes-home
+      - hermes-data:/opt/data
+      # Engine socket for the sandbox container. On Windows this path is inside
+      # Docker Desktop's Linux VM: keep it exactly as written, never C:\...
+      - /var/run/docker.sock:/var/run/docker.sock
+      # PODMAN: rootful Podman socket (run `systemctl enable --now podman.socket` first)
+      # - /run/podman/podman.sock:/var/run/docker.sock
+    # PODMAN: on an SELinux-enforcing host (Fedora, RHEL, the Podman machine)
+    # the socket cannot be relabeled, so run this one container unconfined:
+    # security_opt:
+    #   - label=disable
+    # Secrets from the .env next to this file: model provider keys, messaging
+    # tokens and the Webapp sign-in (HERMES_DASHBOARD_BASIC_AUTH_*).
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HERMES_HOME: *hermes-home
+      HERMES_WRITE_SAFE_ROOT: *hermes-home
+      # Leave at 10000 with the named volume. Only a bind-mounted data directory
+      # on Linux needs these set to the directory owner's `id -u` / `id -g`.
+      HERMES_UID: ${HERMES_UID:-10000}
+      HERMES_GID: ${HERMES_GID:-10000}
+    # Behaviour lives in config.yaml on the volume, so the settings this file
+    # depends on are written there on every start, then the gateway starts.
+    # Change them here, not with `hermes config set`, or they are overwritten.
+    command:
+      - sh
+      - -c
+      - >-
+        hermes config set terminal.backend docker &&
+        hermes config set webapp.enabled true &&
+        hermes config set webapp.host 0.0.0.0 &&
+        hermes config set webapp.port 9120 &&
+        hermes config set webapp.public_url http://localhost:9120 &&
+        exec hermes gateway run
+
+volumes:
+  hermes-data:
+    # Fixed name (no Compose project prefix) so the engine-side path in
+    # x-hermes-home is predictable.
+    name: hermes-data

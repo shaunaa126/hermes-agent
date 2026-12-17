@@ -249,11 +249,11 @@ Because the bind is non-loopback, the auth gate engages automatically and requir
 An unauthenticated public dashboard was the entry point for the June 2026 MCP-config persistence campaign: internet scanners reached exposed dashboards (and OpenAI API servers) and drove the agent into planting an SSH-key backdoor. The auth gate is now mandatory on every non-loopback bind. For a trusted-LAN / homelab box, the bundled username/password provider (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME` + `_PASSWORD`) is the zero-infra way to satisfy it.
 :::
 
-When a reverse proxy such as Traefik or nginx runs in another container, set `dashboard.public_url` and `dashboard.trusted_proxies` in `/opt/data/config.yaml` (using the proxy's exact IP or a bounded CIDR; `*`, `0.0.0.0/0`, and `::/0` are rejected). Running the dashboard as a separate container **is** supported when it shares the host PID and network namespace (`network_mode: host`, as in the repo's `docker-compose.yml`).
+When a reverse proxy such as Traefik or nginx runs in another container, set `dashboard.public_url` and `dashboard.trusted_proxies` in `/opt/data/config.yaml` (using the proxy's exact IP or a bounded CIDR; `*`, `0.0.0.0/0`, and `::/0` are rejected). Running the dashboard as a separate container **is** supported when it shares the host PID and network namespace (`network_mode: host`).
 
 ## Moving a dashboard backend to the gateway [#moving-a-dashboard-backend-to-the-gateway]
 
-The dashboard (the `dashboard` slot with `HERMES_DASHBOARD=1`, or the `dashboard` service of the repo's Compose files) is a second copy of Hermes beside the gateway: chats started in it run in its own process. The gateway's Webapp can serve the dashboard's address instead, so every chat runs in the gateway. `hermes gateway migrate --backends --apply` does not do this in a container: the slot and the sidecar are declared by the image and the Compose file, which it does not edit, so it exits 6 (also with `--detach`, which starts nothing), changes nothing and says why; an exit 3 means something blocks the move, and it prints no steps until you fix what it names. These are the steps for a container. Run `hermes gateway migrate --backends --dry-run` in the container first to see the backend it found and its address.
+The dashboard (the `dashboard` slot with `HERMES_DASHBOARD=1`, or a separate `dashboard` Compose service, as the repo's Compose files had before they moved to the Webapp) is a second copy of Hermes beside the gateway: chats started in it run in its own process. The gateway's Webapp can serve the dashboard's address instead, so every chat runs in the gateway. `hermes gateway migrate --backends --apply` does not do this in a container: the slot and the sidecar are declared by the image and the Compose file, which it does not edit, so it exits 6 (also with `--detach`, which starts nothing), changes nothing and says why; an exit 3 means something blocks the move, and it prints no steps until you fix what it names. These are the steps for a container. Run `hermes gateway migrate --backends --dry-run` in the container first to see the backend it found and its address.
 
 The image ships the Webapp prebuilt, so there is nothing to build. Keep the sign-in variables the dashboard used (`HERMES_DASHBOARD_BASIC_AUTH_*`, `HERMES_DASHBOARD_OAUTH_CLIENT_ID`, `HERMES_DASHBOARD_OIDC_*`) or the `dashboard.*` settings in `config.yaml`: the Webapp signs in with the same providers, and a non-loopback `webapp.host` requires one. See [What clients notice after the move](features/web-dashboard.md#after-the-move).
 
@@ -313,7 +313,7 @@ docker exec hermes hermes config set webapp.public_url https://dashboard.example
 
 ### The Compose `dashboard` service
 
-The repo's `docker-compose.yml` runs the dashboard as a second container at `127.0.0.1:9119`. Both containers use the host network (`network_mode: host`), so that loopback address is the host's own and the Webapp keeps it:
+Earlier versions of the repo's `docker-compose.yml` ran the dashboard as a second container at `127.0.0.1:9119` (the current file serves the Webapp from the gateway: see [Hermes with Docker Compose](./docker-compose.md)). In that layout both containers use the host network (`network_mode: host`), so that loopback address is the host's own and the Webapp keeps it:
 
 1. Point the Webapp at that address:
 
@@ -336,7 +336,7 @@ The repo's `docker-compose.yml` runs the dashboard as a second container at `127
 
 4. Check it as for the slot: `docker compose exec gateway hermes webapp --status`, then open the old address (the public one when there is one) and sign in.
 
-`docker-compose.windows.yml` publishes the dashboard with `ports: - "127.0.0.1:9119:9119"` and binds `0.0.0.0` inside its container. There, set `webapp.host 0.0.0.0` instead, move that `ports:` entry to the `gateway` service, give the gateway a sign-in provider (a `0.0.0.0` Webapp refuses to start without one), and pass `-f docker-compose.windows.yml` to every `docker compose` command above.
+The former `docker-compose.windows.yml` published the dashboard with `ports: - "127.0.0.1:9119:9119"` and bound `0.0.0.0` inside its container. If you still run a copy of it, set `webapp.host 0.0.0.0` instead, move that `ports:` entry to the `gateway` service, give the gateway a sign-in provider (a `0.0.0.0` Webapp refuses to start without one), and pass `-f docker-compose.windows.yml` to every `docker compose` command above.
 
 ## Running interactively (CLI chat)
 
@@ -547,6 +547,8 @@ This page covers running Hermes itself inside Docker. If you want Hermes to exec
 :::
 
 ## Docker Compose example
+
+The repo ships a ready-made `docker-compose.yml` that runs Hermes, the Webapp and a sandboxed terminal backend together, with Windows (Docker Desktop) defaults and Linux Podman alternatives: see [Hermes with Docker Compose](./docker-compose.md). The minimal example below is the starting point for writing your own.
 
 For persistent deployment with both the gateway and dashboard, a `docker-compose.yaml` is convenient:
 

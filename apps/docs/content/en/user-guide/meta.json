@@ -25,6 +25,7 @@
     "multi-connection-desktop",
     "git-worktrees",
     "docker",
+    "docker-compose",
     "security",
     "checkpoints-and-rollback"
   ]
